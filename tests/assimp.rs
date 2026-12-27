@@ -160,7 +160,6 @@ fn test() {
                     | "cameras.dae"
                     | "Cinema4D.dae"
                     | "cube_tristrips.dae"
-                    | "earthCylindrical.DAE"
                     | "kwxport_test_vcolors.dae"
                     | "regr01.dae"
                     | "teapots.DAE"

@@ -43,7 +43,9 @@ pub(super) fn build(doc: &mut Document<'_>, dir: Option<&Path>) -> common::Scene
             let mut parent = node.parent;
             while let Some(p) = parent {
                 let node = &doc.library_visual_scenes.nodes[p];
-                transform *= node.transform;
+                let mut parent_transform = node.transform;
+                parent_transform *= transform;
+                transform = parent_transform;
                 parent = node.parent;
             }
             let transform = if transform.is_identity() {

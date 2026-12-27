@@ -286,3 +286,77 @@ fn issue62() {
     assert_eq!(scene.materials[0].name, "Material");
     assert_eq!(scene.materials[1].name, "Material_002");
 }
+
+/// Creates a document with a triangle `tri` ((0, 0, 0), (1, 0, 0), (0, 1, 0))
+/// whose normal is (0, 0, 1).
+fn triangle(unit: &str, libraries: &str, nodes: &str) -> String {
+    format!(
+        r##"<?xml version="1.0" encoding="utf-8"?>
+    <COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">
+    <asset><unit name="unit" meter="{unit}"/><up_axis>Z_UP</up_axis></asset>
+    <library_geometries>
+        <geometry id="tri">
+        <mesh>
+            <source id="positions">
+            <float_array id="positions-array" count="9">0 0 0 1 0 0 0 1 0</float_array>
+            <technique_common>
+                <accessor source="#positions-array" count="3" stride="3">
+                <param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/>
+                </accessor>
+            </technique_common>
+            </source>
+            <source id="normals">
+            <float_array id="normals-array" count="3">0 0 1</float_array>
+            <technique_common>
+                <accessor source="#normals-array" count="1" stride="3">
+                <param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/>
+                </accessor>
+            </technique_common>
+            </source>
+            <vertices id="vertices"><input semantic="POSITION" source="#positions"/></vertices>
+            <triangles material="mat" count="1">
+            <input semantic="VERTEX" source="#vertices" offset="0"/>
+            <input semantic="NORMAL" source="#normals" offset="1"/>
+            <p>0 0 1 0 2 0</p>
+            </triangles>
+        </mesh>
+        </geometry>
+    </library_geometries>
+    {libraries}
+    <library_visual_scenes><visual_scene id="scene">{nodes}</visual_scene></library_visual_scenes>
+    <scene><instance_visual_scene url="#scene"/></scene>
+    </COLLADA>"##
+    )
+}
+
+const TRI: &str = r##"<instance_geometry url="#tri"/>"##;
+
+#[track_caller]
+fn assert_near(actual: &[[f32; 3]], expected: &[[f32; 3]]) {
+    assert_eq!(actual.len(), expected.len());
+    for (a, e) in actual.iter().flatten().zip(expected.iter().flatten()) {
+        assert!((a - e).abs() < 1e-6, "{actual:?} != {expected:?}");
+    }
+}
+
+#[test]
+fn nested_node_transform() {
+    let nodes = format!(
+        "<node><rotate>0 0 1 90</rotate><node><translate>5 0 0</translate>{TRI}</node></node>"
+    );
+    let scene = from_str(&triangle("1", "", &nodes)).unwrap();
+    assert_near(
+        &scene.meshes[0].vertices,
+        &[[0., 5., 0.], [0., 6., 0.], [-1., 5., 0.]],
+    );
+}
+
+#[test]
+fn unit_scales_node_translation() {
+    let nodes = format!("<node><translate>1000 0 0</translate>{TRI}</node>");
+    let scene = from_str(&triangle("0.001", "", &nodes)).unwrap();
+    assert_near(
+        &scene.meshes[0].vertices,
+        &[[1., 0., 0.], [1.001, 0., 0.], [1., 0.001, 0.]],
+    );
+}
