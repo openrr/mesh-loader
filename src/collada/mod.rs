@@ -316,6 +316,9 @@ impl<'a> Document<'a> {
                 "library_materials" => {
                     parse_library_materials(&mut cx, node)?;
                 }
+                "library_nodes" => {
+                    parse_library_nodes(&mut cx, node)?;
+                }
                 "library_visual_scenes" => {
                     parse_library_visual_scenes(&mut cx, node)?;
                 }

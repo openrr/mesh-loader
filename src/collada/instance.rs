@@ -8,6 +8,12 @@ use crate::ShadingModel;
 /// Without this limit, a small malicious file could exhaust memory.
 const MAX_COPIED_TRIANGLES: usize = 1 << 24;
 
+/// The maximum number of elements visited by following `<instance_node>` elements.
+///
+/// Without this limit, instances that refer to each other could take infinite
+/// or exponential time.
+const MAX_INSTANCED_ELEMENTS: usize = 1 << 18;
+
 /// A use of a geometry in a scene.
 #[derive(Default)]
 struct Instance<'a, 'b> {
@@ -28,13 +34,22 @@ pub(super) fn build(doc: &Document<'_>, dir: Option<&Path>) -> io::Result<common
     };
     let mut scenes = library.scenes.clone();
     scenes.sort_by_key(|&scene| !is_active(scene));
+    // Reversed to prefer the first one if ids are duplicated.
+    let node_ids: HashMap<_, _> = (library.nodes.iter().enumerate().rev())
+        .filter_map(|(index, node)| Some((node.id?, index)))
+        .collect();
+    // Each element is visited at most once unless `<instance_node>` is used.
+    let mut remaining =
+        library.nodes.iter().map(num_elements).sum::<usize>() + MAX_INSTANCED_ELEMENTS;
     for scene in scenes {
         let transform = if is_active(scene) {
             Matrix4x4::uniform_scale(doc.asset.unit)
         } else {
             Matrix4x4::default()
         };
-        for (url, instances) in find_instances(&library.nodes, scene, transform) {
+        for (url, instances) in
+            find_instances(&library.nodes, &node_ids, scene, transform, &mut remaining)?
+        {
             // Scenes are alternatives to each other, so do not mix their instances.
             instance_geometry_map.entry(url).or_insert(instances);
         }
@@ -93,16 +108,27 @@ pub(super) fn build(doc: &Document<'_>, dir: Option<&Path>) -> io::Result<common
     Ok(common::Scene { materials, meshes })
 }
 
+/// Returns the number of elements [`find_instances`] visits from the node.
+fn num_elements(node: &Node<'_>) -> usize {
+    node.children.len() + node.instance_node.len() + node.instance_geometry.len()
+}
+
 /// Finds all uses of geometries in the given scene, in document order.
 fn find_instances<'a, 'b>(
     nodes: &'b [Node<'a>],
+    node_ids: &HashMap<&'a str, usize>,
     scene: usize,
     transform: Matrix4x4,
-) -> HashMap<&'a str, Vec<Instance<'a, 'b>>> {
+    remaining: &mut usize,
+) -> io::Result<HashMap<&'a str, Vec<Instance<'a, 'b>>>> {
     let mut instances: HashMap<_, Vec<_>> = HashMap::new();
     let mut stack = vec![(scene, transform)];
     while let Some((index, mut transform)) = stack.pop() {
         let node = &nodes[index];
+        *remaining = match remaining.checked_sub(num_elements(node)) {
+            Some(remaining) => remaining,
+            None => bail!("too many or recursive <instance_node> elements"),
+        };
         transform *= node.transform;
         for instance_geometry in &node.instance_geometry {
             instances
@@ -113,9 +139,15 @@ fn find_instances<'a, 'b>(
                     materials: Some(&instance_geometry.materials),
                 });
         }
+        // Reversed since the last one is visited first.
         stack.extend(node.children.iter().rev().map(|&child| (child, transform)));
+        stack.extend(
+            (node.instance_node.iter().rev())
+                .filter_map(|url| node_ids.get(url.as_str()))
+                .map(|&target| (target, transform)),
+        );
     }
-    instances
+    Ok(instances)
 }
 
 /// Returns the name of the material and the effect.

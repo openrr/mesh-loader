@@ -37,6 +37,8 @@ pub(super) struct LibraryVisualScenes<'a> {
     // pub(super) name: Option<&'a str>,
     /// The indices of the `<visual_scene>` elements in `nodes`.
     pub(super) scenes: Vec<usize>,
+    /// The `<visual_scene>` elements and all `<node>` elements, including ones
+    /// in the `<library_nodes>` element.
     pub(super) nodes: Vec<Node<'a>>,
 }
 
@@ -62,7 +64,8 @@ pub(super) struct Node<'a> {
     // pub(super) instance_controller: Vec<InstanceController>,
     pub(super) instance_geometry: Vec<InstanceGeometry<'a>>,
     // pub(super) instance_light: Vec<InstanceLight>,
-    // pub(super) instance_node: Vec<InstanceNode>,
+    /// The URIs of the locations of the [`Node`]s to instantiate.
+    pub(super) instance_node: Vec<Uri<'a, Node<'a>>>,
 }
 
 /// The type of the [`Node`].
@@ -524,6 +527,22 @@ pub(super) fn parse_library_visual_scenes<'a>(
     Ok(())
 }
 
+pub(super) fn parse_library_nodes<'a>(
+    cx: &mut Context<'a>,
+    node: xml::Node<'a, '_>,
+) -> io::Result<()> {
+    debug_assert_eq!(node.tag_name().name(), "library_nodes");
+
+    for child in node.element_children() {
+        // Other elements were ignored before this element was supported.
+        if child.tag_name().name() == "node" {
+            parse_node(child, &mut cx.library_visual_scenes.nodes, None)?;
+        }
+    }
+
+    Ok(())
+}
+
 fn parse_visual_scene<'a>(node: xml::Node<'a, '_>, nodes: &mut Vec<Node<'a>>) -> io::Result<()> {
     debug_assert_eq!(node.tag_name().name(), "visual_scene");
     let id = node.attribute("id");
@@ -538,7 +557,7 @@ fn parse_visual_scene<'a>(node: xml::Node<'a, '_>, nodes: &mut Vec<Node<'a>>) ->
     for child in node.element_children() {
         match child.tag_name().name() {
             "node" => {
-                parse_node(child, nodes, this_index)?;
+                parse_node(child, nodes, Some(this_index))?;
             }
             "evaluate_scene" => {
                 // warn!(
@@ -560,7 +579,7 @@ fn parse_visual_scene<'a>(node: xml::Node<'a, '_>, nodes: &mut Vec<Node<'a>>) ->
 fn parse_node<'a>(
     node: xml::Node<'a, '_>,
     nodes: &mut Vec<Node<'a>>,
-    parent: usize,
+    parent: Option<usize>,
 ) -> io::Result<()> {
     // Not recursive since deeply nested nodes would overflow the call stack.
     let mut stack = vec![(node, parent)];
@@ -571,7 +590,7 @@ fn parse_node<'a>(
             node.element_children()
                 .rev()
                 .filter(|child| child.tag_name().name() == "node")
-                .map(|child| (child, this_index)),
+                .map(|child| (child, Some(this_index))),
         );
     }
     Ok(())
@@ -610,12 +629,12 @@ Child elements must appear in the following order if present:
 fn parse_single_node<'a>(
     node: xml::Node<'a, '_>,
     nodes: &mut Vec<Node<'a>>,
-    parent: usize,
+    parent: Option<usize>,
 ) -> io::Result<usize> {
     debug_assert_eq!(node.tag_name().name(), "node");
     let _ty: NodeType = node.parse_attribute("type")?.unwrap_or_default();
     let this = Node {
-        // id: node.attribute("id"),
+        id: node.attribute("id"),
         // name: node.attribute("name"),
         // sid: node.attribute("sid"),
         // ty,
@@ -623,7 +642,9 @@ fn parse_single_node<'a>(
     };
     let this_index = nodes.len();
     nodes.push(this);
-    nodes[parent].children.push(this_index);
+    if let Some(parent) = parent {
+        nodes[parent].children.push(this_index);
+    }
     let mut transforms = vec![];
 
     for child in node.element_children() {
@@ -773,7 +794,12 @@ fn parse_single_node<'a>(
                     .push(parse_instance_geometry(child)?);
             }
             "instance_light" => {}
-            "instance_node" => {}
+            "instance_node" => {
+                // TODO: references to other files are not supported
+                if let Ok(url) = child.parse_url("url") {
+                    nodes[this_index].instance_node.push(url);
+                }
+            }
 
             _ => {}
         }

@@ -486,3 +486,73 @@ fn too_many_copies() {
     let e = from_str(&doc).unwrap_err();
     assert!(e.to_string().contains("too many"), "{e}");
 }
+
+fn library_nodes(nodes: &str) -> String {
+    format!("<library_nodes>{nodes}</library_nodes>")
+}
+
+#[test]
+fn instance_node() {
+    let libraries = library_nodes(&format!(
+        r#"<node id="part"><translate>5 0 0</translate>{TRI}<node><translate>0 0 1</translate>{TRI}</node></node>
+        <node id="unused">{TRI}</node>"#
+    ));
+    let nodes = r##"<node><rotate>0 0 1 90</rotate><instance_node url="#part"/></node>
+        <node><instance_node url="#part"/></node>"##;
+    let scene = from_str(&triangle("1", &libraries, nodes)).unwrap();
+    assert_eq!(scene.meshes.len(), 4);
+    assert_eq!(scene.materials.len(), 4);
+    let first_vertices: Vec<_> = scene.meshes.iter().map(|m| m.vertices[0]).collect();
+    assert_near(
+        &first_vertices,
+        &[[0., 5., 0.], [0., 5., 1.], [5., 0., 0.], [5., 0., 1.]],
+    );
+}
+
+#[test]
+fn instance_node_in_visual_scene() {
+    let nodes = format!(
+        r##"<node id="part">{TRI}</node>
+        <node><translate>5 0 0</translate><instance_node url="#part"/></node>"##
+    );
+    let scene = from_str(&triangle("1", "", &nodes)).unwrap();
+    let first_vertices: Vec<_> = scene.meshes.iter().map(|m| m.vertices[0]).collect();
+    assert_near(&first_vertices, &[[0., 0., 0.], [5., 0., 0.]]);
+}
+
+#[test]
+fn unresolvable_instance_node() {
+    let nodes =
+        format!(r##"<node>{TRI}<instance_node url="#a"/><instance_node url="b.dae#b"/></node>"##);
+    let scene = from_str(&triangle("1", "", &nodes)).unwrap();
+    assert_eq!(scene.meshes.len(), 1);
+}
+
+#[test]
+fn recursive_instance_node() {
+    let libraries = library_nodes(
+        r##"<node id="a"><instance_node url="#b"/></node>
+        <node id="b"><node/><node><instance_node url="#a"/></node></node>"##,
+    );
+    for nodes in [
+        r##"<node id="n"><instance_node url="#n"/></node>"##,
+        r##"<node><instance_node url="#a"/></node>"##,
+    ] {
+        let e = from_str(&triangle("1", &libraries, nodes)).unwrap_err();
+        assert!(e.to_string().contains("too many"), "{e}");
+    }
+}
+
+#[test]
+fn exponential_instance_node() {
+    use std::fmt::Write as _;
+
+    let mut nodes = String::from(r#"<node id="n0"/>"#);
+    for i in 1..64 {
+        let url = format!(r##"<instance_node url="#n{}"/>"##, i - 1);
+        write!(nodes, r#"<node id="n{i}">{url}{url}</node>"#).unwrap();
+    }
+    let node = r##"<node><instance_node url="#n63"/></node>"##;
+    let e = from_str(&triangle("1", &library_nodes(&nodes), node)).unwrap_err();
+    assert!(e.to_string().contains("too many"), "{e}");
+}
