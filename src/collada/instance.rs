@@ -1,105 +1,132 @@
-use std::path::PathBuf;
+use std::{mem, path::PathBuf};
 
 use super::*;
 use crate::ShadingModel;
 
-pub(super) fn build(doc: &mut Document<'_>, dir: Option<&Path>) -> common::Scene {
+/// The maximum number of triangles created by using geometries more than once.
+///
+/// Without this limit, a small malicious file could exhaust memory.
+const MAX_COPIED_TRIANGLES: usize = 1 << 24;
+
+/// A use of a geometry in a scene.
+#[derive(Default)]
+struct Instance<'a, 'b> {
+    transform: Matrix4x4,
+    materials: Option<&'b BTreeMap<&'a str, SemanticMappingTable<'a>>>,
+}
+
+pub(super) fn build(doc: &Document<'_>, dir: Option<&Path>) -> io::Result<common::Scene> {
     let mut meshes = Vec::with_capacity(doc.library_geometries.geometries.len());
     let mut materials = Vec::with_capacity(doc.library_geometries.geometries.len());
     let mut instance_geometry_map = HashMap::new();
     let mut instance_material_map = HashMap::new();
 
-    if let Some(root) = &doc.scene.instance_visual_scene {
-        if let Some(root) = doc
-            .library_visual_scenes
-            .nodes
-            .iter_mut()
-            .find(|n| n.id == Some(root.url.as_str()))
-        {
-            root.transform *= Matrix4x4::new(
-                doc.asset.unit,
-                0.,
-                0.,
-                0.,
-                0.,
-                doc.asset.unit,
-                0.,
-                0.,
-                0.,
-                0.,
-                doc.asset.unit,
-                0.,
-                0.,
-                0.,
-                0.,
-                1.,
-            );
+    let library = &doc.library_visual_scenes;
+    let is_active = |scene: usize| match &doc.scene.instance_visual_scene {
+        Some(active) => library.nodes[scene].id == Some(active.url.as_str()),
+        None => false,
+    };
+    let mut scenes = library.scenes.clone();
+    scenes.sort_by_key(|&scene| !is_active(scene));
+    for scene in scenes {
+        let transform = if is_active(scene) {
+            Matrix4x4::uniform_scale(doc.asset.unit)
+        } else {
+            Matrix4x4::default()
+        };
+        for (url, instances) in find_instances(&library.nodes, scene, transform) {
+            // Scenes are alternatives to each other, so do not mix their instances.
+            instance_geometry_map.entry(url).or_insert(instances);
         }
     }
 
-    for node in &doc.library_visual_scenes.nodes {
+    for node in &library.nodes {
         for instance_geometry in &node.instance_geometry {
-            let mut transform = node.transform;
-            let mut parent = node.parent;
-            while let Some(p) = parent {
-                let node = &doc.library_visual_scenes.nodes[p];
-                let mut parent_transform = node.transform;
-                parent_transform *= transform;
-                transform = parent_transform;
-                parent = node.parent;
-            }
-            let transform = if transform == Matrix4x4::default() {
-                None
-            } else {
-                Some(transform)
-            };
-            instance_geometry_map.insert(instance_geometry.url.as_str(), transform);
             for (symbol, instance_material) in &instance_geometry.materials {
-                match doc.get(&instance_material.target) {
-                    Some(material) => {
-                        match doc.get(&material.instance_effect.url) {
-                            Some(effect) => {
-                                instance_material_map.insert(*symbol, (material.name, effect));
-                            }
-                            None => {
-                                // debug!(
-                                //     "not found effect instance '{}'",
-                                //     material.instance_effect.url.as_str()
-                                // );
-                            }
-                        }
-                    }
-                    None => {
-                        // debug!(
-                        //     "not found material instance '{}'",
-                        //     instance_material.target.as_str()
-                        // );
-                    }
+                if let Some(effect) = get_effect(doc, instance_material) {
+                    instance_material_map.insert(*symbol, effect);
                 }
             }
         }
     }
+
+    let mut copied_triangles = 0_usize;
     for geometry in doc.library_geometries.geometries.values() {
         let mut mesh = build_mesh(doc, geometry);
-        if let Some(Some(transform)) = instance_geometry_map.get(geometry.id) {
-            transform_mesh(&mut mesh, transform);
+        let instances = instance_geometry_map
+            .remove(geometry.id)
+            .unwrap_or_else(|| vec![Instance::default()]);
+        let copies = instances.len() - 1;
+        copied_triangles = copied_triangles.saturating_add(mesh.faces.len().saturating_mul(copies));
+        if copied_triangles > MAX_COPIED_TRIANGLES {
+            bail!("too many instances of geometry {:?}", geometry.id);
         }
-        meshes.push(mesh);
-        let mut material = None;
-        for mat in geometry.mesh.primitives.iter().filter_map(|m| m.material) {
-            if let Some(&(name, effect)) = instance_material_map.get(mat) {
-                material = Some(build_material(doc, name, effect, dir));
-                // TODO: multiple materials from geometry.mesh.primitives?
-                break;
+        for (i, instance) in instances.iter().enumerate() {
+            let mut mesh = if i == copies {
+                mem::take(&mut mesh)
+            } else {
+                mesh.clone()
+            };
+            if instance.transform != Matrix4x4::default() {
+                transform_mesh(&mut mesh, &instance.transform);
             }
-        }
-        match material {
-            Some(material) => materials.push(material),
-            None => materials.push(common::Material::default()),
+            meshes.push(mesh);
+            let material = geometry
+                .mesh
+                .primitives
+                .iter()
+                .filter_map(|m| m.material)
+                // TODO: multiple materials from geometry.mesh.primitives?
+                .find_map(|symbol| {
+                    instance
+                        .materials
+                        .and_then(|materials| get_effect(doc, materials.get(symbol)?))
+                        .or_else(|| instance_material_map.get(symbol).copied())
+                });
+            materials.push(match material {
+                Some((name, effect)) => build_material(doc, name, effect, dir),
+                None => common::Material::default(),
+            });
         }
     }
 
-    common::Scene { materials, meshes }
+    Ok(common::Scene { materials, meshes })
+}
+
+/// Finds all uses of geometries in the given scene, in document order.
+fn find_instances<'a, 'b>(
+    nodes: &'b [Node<'a>],
+    scene: usize,
+    transform: Matrix4x4,
+) -> HashMap<&'a str, Vec<Instance<'a, 'b>>> {
+    let mut instances: HashMap<_, Vec<_>> = HashMap::new();
+    let mut stack = vec![(scene, transform)];
+    while let Some((index, mut transform)) = stack.pop() {
+        let node = &nodes[index];
+        transform *= node.transform;
+        for instance_geometry in &node.instance_geometry {
+            instances
+                .entry(instance_geometry.url.as_str())
+                .or_default()
+                .push(Instance {
+                    transform,
+                    materials: Some(&instance_geometry.materials),
+                });
+        }
+        stack.extend(node.children.iter().rev().map(|&child| (child, transform)));
+    }
+    instances
+}
+
+/// Returns the name of the material and the effect.
+fn get_effect<'a, 'b>(
+    doc: &'b Document<'a>,
+    instance_material: &SemanticMappingTable<'a>,
+) -> Option<(Option<&'a str>, &'b Effect<'a>)> {
+    // TODO: warn if the material or the effect is not found
+    let material = doc.get(&instance_material.target)?;
+    let effect = doc.get(&material.instance_effect.url)?;
+    Some((material.name, effect))
 }
 
 fn build_mesh(doc: &Document<'_>, geometry: &Geometry<'_>) -> common::Mesh {

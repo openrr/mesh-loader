@@ -415,3 +415,74 @@ fn deeply_nested_nodes() {
     let scene = from_str(&triangle("1", "", &nodes)).unwrap();
     assert_eq!(scene.meshes.len(), 1);
 }
+
+fn bind_material(target: &str) -> String {
+    format!(
+        r##"<instance_geometry url="#tri"><bind_material><technique_common>
+        <instance_material symbol="mat" target="#{target}"/>
+        </technique_common></bind_material></instance_geometry>"##
+    )
+}
+
+#[test]
+fn multiple_instances() {
+    let libraries = r##"
+    <library_effects><effect id="effect"><profile_COMMON><technique sid="common">
+        <lambert><diffuse><color>1 0 0 1</color></diffuse></lambert>
+    </technique></profile_COMMON></effect></library_effects>
+    <library_materials>
+        <material id="m1" name="first"><instance_effect url="#effect"/></material>
+        <material id="m2" name="second"><instance_effect url="#effect"/></material>
+    </library_materials>"##;
+    let nodes = format!(
+        "<node>{}</node><node><translate>5 0 0</translate>{}</node>",
+        bind_material("m1"),
+        bind_material("m2"),
+    );
+    let scene = from_str(&triangle("1", libraries, &nodes)).unwrap();
+    assert_eq!(scene.meshes.len(), 2);
+    assert_eq!(scene.materials.len(), 2);
+    assert_eq!(scene.meshes[0].name, "tri");
+    assert_eq!(scene.meshes[1].name, "tri");
+    assert_eq!(scene.materials[0].name, "first");
+    assert_eq!(scene.materials[1].name, "second");
+    assert_near(
+        &scene.meshes[0].vertices,
+        &[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+    );
+    assert_near(
+        &scene.meshes[1].vertices,
+        &[[5., 0., 0.], [6., 0., 0.], [5., 1., 0.]],
+    );
+}
+
+#[test]
+fn geometry_used_by_multiple_scenes() {
+    let other = format!(
+        r#"<library_visual_scenes><visual_scene id="other">
+        <node><translate>5 0 0</translate>{TRI}</node>
+        </visual_scene></library_visual_scenes>"#
+    );
+    let nodes = format!("<node><translate>1 0 0</translate>{TRI}</node>");
+    let doc = triangle("1", "", &nodes).replace("<scene>", &format!("{other}<scene>"));
+    let scene = from_str(&doc).unwrap();
+    assert_eq!(scene.meshes.len(), 1);
+    assert_near(
+        &scene.meshes[0].vertices,
+        &[[1., 0., 0.], [2., 0., 0.], [1., 1., 0.]],
+    );
+}
+
+#[test]
+fn too_many_copies() {
+    const TRIANGLES: usize = 10_000;
+    let nodes = format!("<node>{}</node>", TRI.repeat(10_000));
+    let doc = triangle("1", "", &nodes)
+        .replace(
+            r#"material="mat" count="1""#,
+            &format!(r#"count="{TRIANGLES}""#),
+        )
+        .replace("0 0 1 0 2 0", &"0 0 1 0 2 0 ".repeat(TRIANGLES));
+    let e = from_str(&doc).unwrap_err();
+    assert!(e.to_string().contains("too many"), "{e}");
+}

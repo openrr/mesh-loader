@@ -35,6 +35,8 @@ pub(super) struct LibraryVisualScenes<'a> {
     // pub(super) id: Option<&'a str>,
     // /// The name of this element.
     // pub(super) name: Option<&'a str>,
+    /// The indices of the `<visual_scene>` elements in `nodes`.
+    pub(super) scenes: Vec<usize>,
     pub(super) nodes: Vec<Node<'a>>,
 }
 
@@ -53,8 +55,7 @@ pub(super) struct Node<'a> {
     // pub(super) sid: Option<&'a str>,
     // /// The type of this element.
     // pub(super) ty: NodeType,
-    pub(super) parent: Option<usize>,
-    // pub(super) children: Vec<usize>,
+    pub(super) children: Vec<usize>,
     // pub(super) transforms: Vec<Transform>,
     pub(super) transform: Matrix4x4,
     // pub(super) instance_camera: Vec<InstanceCamera>,
@@ -235,6 +236,9 @@ impl Matrix4x4 {
             d3,
             d4,
         }
+    }
+    pub(super) fn uniform_scale(s: f32) -> Self {
+        Self::new(s, 0., 0., 0., 0., s, 0., 0., 0., 0., s, 0., 0., 0., 0., 1.)
     }
     fn rotation(a: f32, axis: [f32; 3]) -> Self {
         let c = a.cos();
@@ -504,7 +508,9 @@ pub(super) fn parse_library_visual_scenes<'a>(
     for child in node.element_children() {
         match child.tag_name().name() {
             "visual_scene" => {
-                parse_visual_scene(child, &mut cx.library_visual_scenes.nodes)?;
+                let library = &mut cx.library_visual_scenes;
+                library.scenes.push(library.nodes.len());
+                parse_visual_scene(child, &mut library.nodes)?;
             }
             "asset" | "extra" => { /* skip */ }
             _ => return Err(error::unexpected_child_elem(child)),
@@ -613,11 +619,11 @@ fn parse_single_node<'a>(
         // name: node.attribute("name"),
         // sid: node.attribute("sid"),
         // ty,
-        parent: Some(parent),
         ..Default::default()
     };
     let this_index = nodes.len();
     nodes.push(this);
+    nodes[parent].children.push(this_index);
     let mut transforms = vec![];
 
     for child in node.element_children() {
