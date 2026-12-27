@@ -48,7 +48,7 @@ pub(super) fn build(doc: &mut Document<'_>, dir: Option<&Path>) -> common::Scene
                 transform = parent_transform;
                 parent = node.parent;
             }
-            let transform = if transform.is_identity() {
+            let transform = if transform == Matrix4x4::default() {
                 None
             } else {
                 Some(transform)

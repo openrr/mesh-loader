@@ -360,3 +360,13 @@ fn unit_scales_node_translation() {
         &[[1., 0., 0.], [1.001, 0., 0.], [1., 0.001, 0.]],
     );
 }
+
+#[test]
+fn small_node_transform() {
+    let nodes = format!("<node><translate>0.009 0 0</translate>{TRI}</node>");
+    let scene = from_str(&triangle("1", "", &nodes)).unwrap();
+    assert_near(
+        &scene.meshes[0].vertices,
+        &[[0.009, 0., 0.], [1.009, 0., 0.], [0.009, 1., 0.]],
+    );
+}

@@ -179,7 +179,7 @@ impl Transform {
 }
 
 // Based on https://github.com/assimp/assimp/blob/v5.3.1/include/assimp/matrix4x4.inl
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct Matrix4x4 {
     a1: f32,
     a2: f32,
@@ -267,42 +267,6 @@ impl Matrix4x4 {
             c4: v[2],
             ..Default::default()
         }
-    }
-    pub(super) fn is_identity(&self) -> bool {
-        // TODO: use f32::EPSILON?
-        const EPSILON: f32 = 10e-3;
-        self.a2 <= EPSILON
-            && self.a2 >= -EPSILON
-            && self.a3 <= EPSILON
-            && self.a3 >= -EPSILON
-            && self.a4 <= EPSILON
-            && self.a4 >= -EPSILON
-            && self.b1 <= EPSILON
-            && self.b1 >= -EPSILON
-            && self.b3 <= EPSILON
-            && self.b3 >= -EPSILON
-            && self.b4 <= EPSILON
-            && self.b4 >= -EPSILON
-            && self.c1 <= EPSILON
-            && self.c1 >= -EPSILON
-            && self.c2 <= EPSILON
-            && self.c2 >= -EPSILON
-            && self.c4 <= EPSILON
-            && self.c4 >= -EPSILON
-            && self.d1 <= EPSILON
-            && self.d1 >= -EPSILON
-            && self.d2 <= EPSILON
-            && self.d2 >= -EPSILON
-            && self.d3 <= EPSILON
-            && self.d3 >= -EPSILON
-            && self.a1 <= 1. + EPSILON
-            && self.a1 >= 1. - EPSILON
-            && self.b2 <= 1. + EPSILON
-            && self.b2 >= 1. - EPSILON
-            && self.c3 <= 1. + EPSILON
-            && self.c3 >= 1. - EPSILON
-            && self.d4 <= 1. + EPSILON
-            && self.d4 >= 1. - EPSILON
     }
 }
 impl Default for Matrix4x4 {
