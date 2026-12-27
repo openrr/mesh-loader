@@ -407,3 +407,11 @@ fn mirrored_node() {
     assert_near(&mesh.vertices, &[[0., 0., 0.], [0., 1., 0.], [-1., 0., 0.]]);
     assert_near(&mesh.normals, &[[0., 0., 1.]; 3]);
 }
+
+#[test]
+fn deeply_nested_nodes() {
+    const DEPTH: usize = 100_000;
+    let nodes = format!("{}{TRI}{}", "<node>".repeat(DEPTH), "</node>".repeat(DEPTH));
+    let scene = from_str(&triangle("1", "", &nodes)).unwrap();
+    assert_eq!(scene.meshes.len(), 1);
+}

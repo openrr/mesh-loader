@@ -521,7 +521,6 @@ pub(super) fn parse_library_visual_scenes<'a>(
 fn parse_visual_scene<'a>(node: xml::Node<'a, '_>, nodes: &mut Vec<Node<'a>>) -> io::Result<()> {
     debug_assert_eq!(node.tag_name().name(), "visual_scene");
     let id = node.attribute("id");
-    let mut scene_nodes = vec![];
     let this = Node {
         id,
         // name: node.attribute("name"),
@@ -533,7 +532,7 @@ fn parse_visual_scene<'a>(node: xml::Node<'a, '_>, nodes: &mut Vec<Node<'a>>) ->
     for child in node.element_children() {
         match child.tag_name().name() {
             "node" => {
-                scene_nodes.push(parse_node(child, nodes, this_index)?);
+                parse_node(child, nodes, this_index)?;
             }
             "evaluate_scene" => {
                 // warn!(
@@ -548,6 +547,27 @@ fn parse_visual_scene<'a>(node: xml::Node<'a, '_>, nodes: &mut Vec<Node<'a>>) ->
         }
     }
 
+    Ok(())
+}
+
+/// Parses the `<node>` element and its descendant `<node>` elements.
+fn parse_node<'a>(
+    node: xml::Node<'a, '_>,
+    nodes: &mut Vec<Node<'a>>,
+    parent: usize,
+) -> io::Result<()> {
+    // Not recursive since deeply nested nodes would overflow the call stack.
+    let mut stack = vec![(node, parent)];
+    while let Some((node, parent)) = stack.pop() {
+        let this_index = parse_single_node(node, nodes, parent)?;
+        // Reversed to visit nodes in document order.
+        stack.extend(
+            node.element_children()
+                .rev()
+                .filter(|child| child.tag_name().name() == "node")
+                .map(|child| (child, this_index)),
+        );
+    }
     Ok(())
 }
 
@@ -581,7 +601,7 @@ Child elements must appear in the following order if present:
 - `<node>` (0 or more)
 - `<extra>` (0 or more)
 */
-fn parse_node<'a>(
+fn parse_single_node<'a>(
     node: xml::Node<'a, '_>,
     nodes: &mut Vec<Node<'a>>,
     parent: usize,
@@ -602,10 +622,7 @@ fn parse_node<'a>(
 
     for child in node.element_children() {
         match child.tag_name().name() {
-            "node" => {
-                let _c = parse_node(child, nodes, this_index)?;
-                // nodes[this_index].children.push(c);
-            }
+            "node" => { /* handled by parse_node */ }
 
             // transformation
             "lookat" => {
