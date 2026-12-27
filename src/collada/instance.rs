@@ -80,11 +80,11 @@ pub(super) fn build(doc: &mut Document<'_>, dir: Option<&Path>) -> common::Scene
         }
     }
     for geometry in doc.library_geometries.geometries.values() {
-        if let Some(&transform) = instance_geometry_map.get(geometry.id) {
-            meshes.push(build_mesh(doc, geometry, transform));
-        } else {
-            meshes.push(build_mesh(doc, geometry, None));
+        let mut mesh = build_mesh(doc, geometry);
+        if let Some(Some(transform)) = instance_geometry_map.get(geometry.id) {
+            transform_mesh(&mut mesh, transform);
         }
+        meshes.push(mesh);
         let mut material = None;
         for mat in geometry.mesh.primitives.iter().filter_map(|m| m.material) {
             if let Some(&(name, effect)) = instance_material_map.get(mat) {
@@ -102,11 +102,7 @@ pub(super) fn build(doc: &mut Document<'_>, dir: Option<&Path>) -> common::Scene
     common::Scene { materials, meshes }
 }
 
-fn build_mesh(
-    doc: &Document<'_>,
-    geometry: &Geometry<'_>,
-    transform: Option<Matrix4x4>,
-) -> common::Mesh {
+fn build_mesh(doc: &Document<'_>, geometry: &Geometry<'_>) -> common::Mesh {
     let mut mesh = common::Mesh {
         name: geometry.id.to_owned(),
         ..Default::default()
@@ -127,15 +123,11 @@ fn build_mesh(
 
         for vertex_idx in positions_indices {
             for vertex_idx in vertex_idx {
-                let mut v = [
+                mesh.vertices.push([
                     p[vertex_idx as usize][0],
                     p[vertex_idx as usize][1],
                     p[vertex_idx as usize][2],
-                ];
-                if let Some(transform) = transform {
-                    v *= transform;
-                }
-                mesh.vertices.push(v);
+                ]);
             }
             if !n.is_empty() {
                 if let Some(normal_idx) = normal_indices.next() {
@@ -184,6 +176,30 @@ fn build_mesh(
     }
 
     mesh
+}
+
+fn transform_mesh(mesh: &mut common::Mesh, transform: &Matrix4x4) {
+    // Swaps the vertices instead of the indices to keep the indices sequential,
+    // which `Mesh::merge` relies on.
+    fn flip_winding<T>(v: &mut [T]) {
+        for triangle in v.chunks_exact_mut(3) {
+            triangle.swap(1, 2);
+        }
+    }
+
+    for v in &mut mesh.vertices {
+        *v *= *transform;
+    }
+    let normal_matrix = transform.normal_matrix();
+    for n in &mut mesh.normals {
+        *n = normal_matrix.transform(*n);
+    }
+    if normal_matrix.is_mirrored {
+        flip_winding(&mut mesh.vertices);
+        flip_winding(&mut mesh.normals);
+        mesh.texcoords.iter_mut().for_each(|v| flip_winding(v));
+        mesh.colors.iter_mut().for_each(|v| flip_winding(v));
+    }
 }
 
 fn build_material(

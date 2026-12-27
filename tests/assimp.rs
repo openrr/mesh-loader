@@ -186,12 +186,7 @@ fn test() {
                 assert_eq!(ml.normals.len(), ai.normals.len());
                 if matches!(
                     filename,
-                    "Cinema4D.dae"
-                        | "cube_tristrips.dae"
-                        | "earthCylindrical.DAE"
-                        | "kwxport_test_vcolors.dae"
-                        | "regr01.dae"
-                        | "AsXML.xml"
+                    "Cinema4D.dae" | "kwxport_test_vcolors.dae" | "regr01.dae" | "AsXML.xml"
                 ) {
                     panic::catch_unwind(|| {
                         assert_full_matches(&ml.normals, &ai.normals, f32::EPSILON * 1000.);

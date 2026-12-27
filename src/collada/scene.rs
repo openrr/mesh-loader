@@ -268,6 +268,47 @@ impl Matrix4x4 {
             ..Default::default()
         }
     }
+    /// Returns the matrix that transforms the normals of a mesh transformed by `self`.
+    pub(super) fn normal_matrix(&self) -> NormalMatrix {
+        // Compute in f64 since products of small scales (e.g., units) underflow in f32.
+        let [a1, a2, a3] = [self.a1, self.a2, self.a3].map(f64::from);
+        let [b1, b2, b3] = [self.b1, self.b2, self.b3].map(f64::from);
+        let [c1, c2, c3] = [self.c1, self.c2, self.c3].map(f64::from);
+        // This is the inverse transpose multiplied by the determinant.
+        // Unlike the inverse, it exists even if the matrix is singular.
+        let mut m = [
+            [b2 * c3 - b3 * c2, b3 * c1 - b1 * c3, b1 * c2 - b2 * c1],
+            [a3 * c2 - a2 * c3, a1 * c3 - a3 * c1, a2 * c1 - a1 * c2],
+            [a2 * b3 - a3 * b2, a3 * b1 - a1 * b3, a1 * b2 - a2 * b1],
+        ];
+        let is_mirrored = a1 * m[0][0] + a2 * m[0][1] + a3 * m[0][2] < 0.;
+        if is_mirrored {
+            m = m.map(|row| row.map(|v| -v));
+        }
+        NormalMatrix { m, is_mirrored }
+    }
+}
+pub(super) struct NormalMatrix {
+    m: [[f64; 3]; 3],
+    /// Whether the transform turns front faces into back faces.
+    pub(super) is_mirrored: bool,
+}
+impl NormalMatrix {
+    /// Transforms the direction of the normal and keeps its length.
+    pub(super) fn transform(&self, normal: [f32; 3]) -> [f32; 3] {
+        fn length(v: [f64; 3]) -> f64 {
+            (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+        }
+        let n = normal.map(f64::from);
+        let v = self.m.map(|r| r[0] * n[0] + r[1] * n[1] + r[2] * n[2]);
+        let scale = length(n) / length(v);
+        if !scale.is_finite() {
+            // The transform collapses the surface, so there is no better direction.
+            return normal;
+        }
+        #[allow(clippy::cast_possible_truncation)]
+        v.map(|v| (v * scale) as f32)
+    }
 }
 impl Default for Matrix4x4 {
     fn default() -> Self {

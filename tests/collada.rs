@@ -370,3 +370,40 @@ fn small_node_transform() {
         &[[0.009, 0., 0.], [1.009, 0., 0.], [0.009, 1., 0.]],
     );
 }
+
+#[test]
+fn rotated_normal() {
+    let nodes = format!("<node><rotate>1 0 0 90</rotate>{TRI}</node>");
+    let scene = from_str(&triangle("0.001", "", &nodes)).unwrap();
+    assert_near(&scene.meshes[0].normals, &[[0., -1., 0.]; 3]);
+}
+
+#[test]
+fn non_uniformly_scaled_normal() {
+    // The triangle's plane is x = z after the rotation, and x = 2z after the scale.
+    let nodes =
+        format!("<node><scale>2 1 1</scale><node><rotate>0 1 0 -45</rotate>{TRI}</node></node>");
+    let scene = from_str(&triangle("1", "", &nodes)).unwrap();
+    let (x, z) = (-1. / 5_f32.sqrt(), 2. / 5_f32.sqrt());
+    assert_near(&scene.meshes[0].normals, &[[x, 0., z]; 3]);
+}
+
+#[test]
+fn degenerate_scale_normal() {
+    for scale in ["1 1 0", "1 0 0", "0 0 0"] {
+        let nodes = format!("<node><scale>{scale}</scale>{TRI}</node>");
+        let scene = from_str(&triangle("1", "", &nodes)).unwrap();
+        assert_near(&scene.meshes[0].normals, &[[0., 0., 1.]; 3]);
+    }
+}
+
+#[test]
+fn mirrored_node() {
+    let nodes = format!("<node><scale>-1 1 1</scale>{TRI}</node>");
+    let scene = from_str(&triangle("1", "", &nodes)).unwrap();
+    let mesh = &scene.meshes[0];
+    // Vertices are swapped to keep the front face on the side of the normal.
+    assert_eq!(mesh.faces, [[0, 1, 2]]);
+    assert_near(&mesh.vertices, &[[0., 0., 0.], [0., 1., 0.], [-1., 0., 0.]]);
+    assert_near(&mesh.normals, &[[0., 0., 1.]; 3]);
+}
