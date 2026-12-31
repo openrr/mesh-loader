@@ -424,9 +424,7 @@ fn bind_material(target: &str) -> String {
     )
 }
 
-#[test]
-fn multiple_instances() {
-    let libraries = r##"
+const MATERIALS: &str = r##"
     <library_effects><effect id="effect"><profile_COMMON><technique sid="common">
         <lambert><diffuse><color>1 0 0 1</color></diffuse></lambert>
     </technique></profile_COMMON></effect></library_effects>
@@ -434,12 +432,15 @@ fn multiple_instances() {
         <material id="m1" name="first"><instance_effect url="#effect"/></material>
         <material id="m2" name="second"><instance_effect url="#effect"/></material>
     </library_materials>"##;
+
+#[test]
+fn multiple_instances() {
     let nodes = format!(
         "<node>{}</node><node><translate>5 0 0</translate>{}</node>",
         bind_material("m1"),
         bind_material("m2"),
     );
-    let scene = from_str(&triangle("1", libraries, &nodes)).unwrap();
+    let scene = from_str(&triangle("1", MATERIALS, &nodes)).unwrap();
     assert_eq!(scene.meshes.len(), 2);
     assert_eq!(scene.materials.len(), 2);
     assert_eq!(scene.meshes[0].name, "tri");
@@ -454,6 +455,16 @@ fn multiple_instances() {
         &scene.meshes[1].vertices,
         &[[5., 0., 0.], [6., 0., 0.], [5., 1., 0.]],
     );
+}
+
+#[test]
+fn unbound_instance() {
+    let nodes = format!("<node>{}</node><node>{TRI}</node>", bind_material("m1"));
+    let scene = from_str(&triangle("1", MATERIALS, &nodes)).unwrap();
+    assert_eq!(scene.materials.len(), 2);
+    assert_eq!(scene.materials[0].name, "first");
+    assert_eq!(scene.materials[1].name, "");
+    assert_eq!(scene.materials[1].color.diffuse, None);
 }
 
 #[test]

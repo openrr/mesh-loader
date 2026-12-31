@@ -55,6 +55,7 @@ pub(super) fn build(doc: &Document<'_>, dir: Option<&Path>) -> io::Result<common
         }
     }
 
+    // Only used for geometries that the scene does not use.
     for node in &library.nodes {
         for instance_geometry in &node.instance_geometry {
             for (symbol, instance_material) in &instance_geometry.materials {
@@ -92,11 +93,9 @@ pub(super) fn build(doc: &Document<'_>, dir: Option<&Path>) -> io::Result<common
                 .iter()
                 .filter_map(|m| m.material)
                 // TODO: multiple materials from geometry.mesh.primitives?
-                .find_map(|symbol| {
-                    instance
-                        .materials
-                        .and_then(|materials| get_effect(doc, materials.get(symbol)?))
-                        .or_else(|| instance_material_map.get(symbol).copied())
+                .find_map(|symbol| match instance.materials {
+                    Some(materials) => get_effect(doc, materials.get(symbol)?),
+                    None => instance_material_map.get(symbol).copied(),
                 });
             materials.push(match material {
                 Some((name, effect)) => build_material(doc, name, effect, dir),
