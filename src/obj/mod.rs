@@ -787,11 +787,9 @@ fn read_mtl_internal(
                         }
                         continue;
                     }
-                    Some(b'i') => {
-                        if read_texture(&mut s, &mut mat) {
-                            // disp
-                            continue;
-                        }
+                    Some(b'i') if read_texture(&mut s, &mut mat) => {
+                        // disp
+                        continue;
                     }
                     _ => {}
                 }
@@ -832,11 +830,9 @@ fn read_mtl_internal(
                         }
                     }
                 }
-                Some(b'o') => {
-                    if read_texture(&mut s, &mut mat) {
-                        // norm
-                        continue;
-                    }
+                Some(b'o') if read_texture(&mut s, &mut mat) => {
+                    // norm
+                    continue;
                 }
                 _ => {}
             },

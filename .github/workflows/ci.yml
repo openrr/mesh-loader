@@ -32,7 +32,8 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # TODO: assimp-sys fails to build with CMake 4 and GCC 15 in ubuntu-26.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
@@ -59,7 +60,8 @@ jobs:
       - run: cargo fmt --all --check
 
   clippy:
-    runs-on: ubuntu-latest
+    # See the test job for ubuntu-24.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
@@ -67,7 +69,8 @@ jobs:
       - run: cargo clippy --workspace --all-features --all-targets
 
   docs:
-    runs-on: ubuntu-latest
+    # See the test job for ubuntu-24.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6

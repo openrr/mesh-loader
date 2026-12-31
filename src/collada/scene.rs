@@ -35,6 +35,10 @@ pub(super) struct LibraryVisualScenes<'a> {
     // pub(super) id: Option<&'a str>,
     // /// The name of this element.
     // pub(super) name: Option<&'a str>,
+    /// The indices of the `<visual_scene>` elements in `nodes`.
+    pub(super) scenes: Vec<usize>,
+    /// The `<visual_scene>` elements and all `<node>` elements, including ones
+    /// in the `<library_nodes>` element.
     pub(super) nodes: Vec<Node<'a>>,
 }
 
@@ -53,15 +57,15 @@ pub(super) struct Node<'a> {
     // pub(super) sid: Option<&'a str>,
     // /// The type of this element.
     // pub(super) ty: NodeType,
-    pub(super) parent: Option<usize>,
-    // pub(super) children: Vec<usize>,
+    pub(super) children: Vec<usize>,
     // pub(super) transforms: Vec<Transform>,
     pub(super) transform: Matrix4x4,
     // pub(super) instance_camera: Vec<InstanceCamera>,
     // pub(super) instance_controller: Vec<InstanceController>,
     pub(super) instance_geometry: Vec<InstanceGeometry<'a>>,
     // pub(super) instance_light: Vec<InstanceLight>,
-    // pub(super) instance_node: Vec<InstanceNode>,
+    /// The URIs of the locations of the [`Node`]s to instantiate.
+    pub(super) instance_node: Vec<Uri<'a, Node<'a>>>,
 }
 
 /// The type of the [`Node`].
@@ -179,7 +183,7 @@ impl Transform {
 }
 
 // Based on https://github.com/assimp/assimp/blob/v5.3.1/include/assimp/matrix4x4.inl
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct Matrix4x4 {
     a1: f32,
     a2: f32,
@@ -236,6 +240,9 @@ impl Matrix4x4 {
             d4,
         }
     }
+    pub(super) fn uniform_scale(s: f32) -> Self {
+        Self::new(s, 0., 0., 0., 0., s, 0., 0., 0., 0., s, 0., 0., 0., 0., 1.)
+    }
     fn rotation(a: f32, axis: [f32; 3]) -> Self {
         let c = a.cos();
         let s = a.sin();
@@ -268,41 +275,46 @@ impl Matrix4x4 {
             ..Default::default()
         }
     }
-    pub(super) fn is_identity(&self) -> bool {
-        // TODO: use f32::EPSILON?
-        const EPSILON: f32 = 10e-3;
-        self.a2 <= EPSILON
-            && self.a2 >= -EPSILON
-            && self.a3 <= EPSILON
-            && self.a3 >= -EPSILON
-            && self.a4 <= EPSILON
-            && self.a4 >= -EPSILON
-            && self.b1 <= EPSILON
-            && self.b1 >= -EPSILON
-            && self.b3 <= EPSILON
-            && self.b3 >= -EPSILON
-            && self.b4 <= EPSILON
-            && self.b4 >= -EPSILON
-            && self.c1 <= EPSILON
-            && self.c1 >= -EPSILON
-            && self.c2 <= EPSILON
-            && self.c2 >= -EPSILON
-            && self.c4 <= EPSILON
-            && self.c4 >= -EPSILON
-            && self.d1 <= EPSILON
-            && self.d1 >= -EPSILON
-            && self.d2 <= EPSILON
-            && self.d2 >= -EPSILON
-            && self.d3 <= EPSILON
-            && self.d3 >= -EPSILON
-            && self.a1 <= 1. + EPSILON
-            && self.a1 >= 1. - EPSILON
-            && self.b2 <= 1. + EPSILON
-            && self.b2 >= 1. - EPSILON
-            && self.c3 <= 1. + EPSILON
-            && self.c3 >= 1. - EPSILON
-            && self.d4 <= 1. + EPSILON
-            && self.d4 >= 1. - EPSILON
+    /// Returns the matrix that transforms the normals of a mesh transformed by `self`.
+    pub(super) fn normal_matrix(&self) -> NormalMatrix {
+        // Compute in f64 since products of small scales (e.g., units) underflow in f32.
+        let [a1, a2, a3] = [self.a1, self.a2, self.a3].map(f64::from);
+        let [b1, b2, b3] = [self.b1, self.b2, self.b3].map(f64::from);
+        let [c1, c2, c3] = [self.c1, self.c2, self.c3].map(f64::from);
+        // This is the inverse transpose multiplied by the determinant.
+        // Unlike the inverse, it exists even if the matrix is singular.
+        let mut m = [
+            [b2 * c3 - b3 * c2, b3 * c1 - b1 * c3, b1 * c2 - b2 * c1],
+            [a3 * c2 - a2 * c3, a1 * c3 - a3 * c1, a2 * c1 - a1 * c2],
+            [a2 * b3 - a3 * b2, a3 * b1 - a1 * b3, a1 * b2 - a2 * b1],
+        ];
+        let is_mirrored = a1 * m[0][0] + a2 * m[0][1] + a3 * m[0][2] < 0.;
+        if is_mirrored {
+            m = m.map(|row| row.map(|v| -v));
+        }
+        NormalMatrix { m, is_mirrored }
+    }
+}
+pub(super) struct NormalMatrix {
+    m: [[f64; 3]; 3],
+    /// Whether the transform turns front faces into back faces.
+    pub(super) is_mirrored: bool,
+}
+impl NormalMatrix {
+    /// Transforms the direction of the normal and keeps its length.
+    pub(super) fn transform(&self, normal: [f32; 3]) -> [f32; 3] {
+        fn length(v: [f64; 3]) -> f64 {
+            (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+        }
+        let n = normal.map(f64::from);
+        let v = self.m.map(|r| r[0] * n[0] + r[1] * n[1] + r[2] * n[2]);
+        let scale = length(n) / length(v);
+        if !scale.is_finite() {
+            // The transform collapses the surface, so there is no better direction.
+            return normal;
+        }
+        #[allow(clippy::cast_possible_truncation)]
+        v.map(|v| (v * scale) as f32)
     }
 }
 impl Default for Matrix4x4 {
@@ -499,7 +511,9 @@ pub(super) fn parse_library_visual_scenes<'a>(
     for child in node.element_children() {
         match child.tag_name().name() {
             "visual_scene" => {
-                parse_visual_scene(child, &mut cx.library_visual_scenes.nodes)?;
+                let library = &mut cx.library_visual_scenes;
+                library.scenes.push(library.nodes.len());
+                parse_visual_scene(child, &mut library.nodes)?;
             }
             "asset" | "extra" => { /* skip */ }
             _ => return Err(error::unexpected_child_elem(child)),
@@ -513,10 +527,25 @@ pub(super) fn parse_library_visual_scenes<'a>(
     Ok(())
 }
 
+pub(super) fn parse_library_nodes<'a>(
+    cx: &mut Context<'a>,
+    node: xml::Node<'a, '_>,
+) -> io::Result<()> {
+    debug_assert_eq!(node.tag_name().name(), "library_nodes");
+
+    for child in node.element_children() {
+        // Other elements were ignored before this element was supported.
+        if child.tag_name().name() == "node" {
+            parse_node(child, &mut cx.library_visual_scenes.nodes, None)?;
+        }
+    }
+
+    Ok(())
+}
+
 fn parse_visual_scene<'a>(node: xml::Node<'a, '_>, nodes: &mut Vec<Node<'a>>) -> io::Result<()> {
     debug_assert_eq!(node.tag_name().name(), "visual_scene");
     let id = node.attribute("id");
-    let mut scene_nodes = vec![];
     let this = Node {
         id,
         // name: node.attribute("name"),
@@ -528,7 +557,7 @@ fn parse_visual_scene<'a>(node: xml::Node<'a, '_>, nodes: &mut Vec<Node<'a>>) ->
     for child in node.element_children() {
         match child.tag_name().name() {
             "node" => {
-                scene_nodes.push(parse_node(child, nodes, this_index)?);
+                parse_node(child, nodes, Some(this_index))?;
             }
             "evaluate_scene" => {
                 // warn!(
@@ -543,6 +572,27 @@ fn parse_visual_scene<'a>(node: xml::Node<'a, '_>, nodes: &mut Vec<Node<'a>>) ->
         }
     }
 
+    Ok(())
+}
+
+/// Parses the `<node>` element and its descendant `<node>` elements.
+fn parse_node<'a>(
+    node: xml::Node<'a, '_>,
+    nodes: &mut Vec<Node<'a>>,
+    parent: Option<usize>,
+) -> io::Result<()> {
+    // Not recursive since deeply nested nodes would overflow the call stack.
+    let mut stack = vec![(node, parent)];
+    while let Some((node, parent)) = stack.pop() {
+        let this_index = parse_single_node(node, nodes, parent)?;
+        // Reversed to visit nodes in document order.
+        stack.extend(
+            node.element_children()
+                .rev()
+                .filter(|child| child.tag_name().name() == "node")
+                .map(|child| (child, Some(this_index))),
+        );
+    }
     Ok(())
 }
 
@@ -576,31 +626,30 @@ Child elements must appear in the following order if present:
 - `<node>` (0 or more)
 - `<extra>` (0 or more)
 */
-fn parse_node<'a>(
+fn parse_single_node<'a>(
     node: xml::Node<'a, '_>,
     nodes: &mut Vec<Node<'a>>,
-    parent: usize,
+    parent: Option<usize>,
 ) -> io::Result<usize> {
     debug_assert_eq!(node.tag_name().name(), "node");
     let _ty: NodeType = node.parse_attribute("type")?.unwrap_or_default();
     let this = Node {
-        // id: node.attribute("id"),
+        id: node.attribute("id"),
         // name: node.attribute("name"),
         // sid: node.attribute("sid"),
         // ty,
-        parent: Some(parent),
         ..Default::default()
     };
     let this_index = nodes.len();
     nodes.push(this);
+    if let Some(parent) = parent {
+        nodes[parent].children.push(this_index);
+    }
     let mut transforms = vec![];
 
     for child in node.element_children() {
         match child.tag_name().name() {
-            "node" => {
-                let _c = parse_node(child, nodes, this_index)?;
-                // nodes[this_index].children.push(c);
-            }
+            "node" => { /* handled by parse_node */ }
 
             // transformation
             "lookat" => {
@@ -745,7 +794,12 @@ fn parse_node<'a>(
                     .push(parse_instance_geometry(child)?);
             }
             "instance_light" => {}
-            "instance_node" => {}
+            "instance_node" => {
+                // TODO: references to other files are not supported
+                if let Ok(url) = child.parse_url("url") {
+                    nodes[this_index].instance_node.push(url);
+                }
+            }
 
             _ => {}
         }

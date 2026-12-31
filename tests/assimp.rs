@@ -109,6 +109,7 @@ fn test() {
                 | "kwxport_test_vcolors.dae"
                 | "lights.dae"
                 | "regr01.dae"
+                | "teapot_instancenodes.DAE"
         ) {
             // TODO
             assert_ne!(ml_scene.meshes.len(), ai_scene.meshes.len());
@@ -117,7 +118,7 @@ fn test() {
         }
         if matches!(
             filename,
-            "ConcavePolygon.dae" | "cameras.dae" | "lights.dae" | "teapot_instancenodes.DAE"
+            "ConcavePolygon.dae" | "cameras.dae" | "lights.dae"
         ) {
             // TODO
             assert_ne!(ml.faces.len(), ai.faces.len());
@@ -150,7 +151,6 @@ fn test() {
                 | "ConcavePolygon.dae"
                 | "duck.dae"
                 | "lights.dae"
-                | "teapot_instancenodes.DAE"
         ) {
             // TODO
             // assert_eq!(ml.vertices.len(), ai.vertices.len());
@@ -160,7 +160,6 @@ fn test() {
                     | "cameras.dae"
                     | "Cinema4D.dae"
                     | "cube_tristrips.dae"
-                    | "earthCylindrical.DAE"
                     | "kwxport_test_vcolors.dae"
                     | "regr01.dae"
                     | "teapots.DAE"
@@ -187,12 +186,7 @@ fn test() {
                 assert_eq!(ml.normals.len(), ai.normals.len());
                 if matches!(
                     filename,
-                    "Cinema4D.dae"
-                        | "cube_tristrips.dae"
-                        | "earthCylindrical.DAE"
-                        | "kwxport_test_vcolors.dae"
-                        | "regr01.dae"
-                        | "AsXML.xml"
+                    "Cinema4D.dae" | "kwxport_test_vcolors.dae" | "regr01.dae" | "AsXML.xml"
                 ) {
                     panic::catch_unwind(|| {
                         assert_full_matches(&ml.normals, &ai.normals, f32::EPSILON * 1000.);
@@ -209,7 +203,8 @@ fn test() {
                     | "regr01.dae"
                     | "sphere.dae"
                     | "kwxport_test_vcolors.dae"
-            ) {
+            ) || matches!(filename, "teapot_instancenodes.DAE") && option_env!("CI").is_some()
+            {
                 panic::catch_unwind(|| {
                     assert_full_matches(&ml.texcoords[0], &ai.texcoords[0], f32::EPSILON * 1000.);
                 })
@@ -534,8 +529,8 @@ fn load_assimp(
 
 #[track_caller]
 fn clone(src_dir: &Path, repository: &str, sparse_checkout: &[&str]) {
-    assert!(!repository.is_empty());
-    assert!(!sparse_checkout.is_empty());
+    assert_ne!(repository, "");
+    assert_ne!(sparse_checkout, [""; 0]);
     let name = repository.strip_suffix(".git").unwrap_or(repository);
     assert!(!name.contains("://"), "{}", name);
     let repository = if repository.contains("://") {

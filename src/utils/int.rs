@@ -145,7 +145,7 @@ fn parse_partial_number(
     min_safe: u64,
     max: u64,
 ) -> Option<(u64, usize)> {
-    debug_assert!(!s.is_empty());
+    debug_assert_ne!(s, []);
 
     // parse leading zeros
     let start = s;

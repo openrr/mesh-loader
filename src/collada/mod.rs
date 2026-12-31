@@ -56,8 +56,8 @@ pub(crate) fn from_slice_internal(bytes: &[u8], path: Option<&Path>) -> io::Resu
 #[inline]
 pub(crate) fn from_str_internal(s: &str, path: Option<&Path>) -> io::Result<common::Scene> {
     let xml = xml::Document::parse(s).map_err(crate::error::invalid_data)?;
-    let mut collada = Document::parse(&xml)?;
-    Ok(instance::build(&mut collada, path.and_then(Path::parent)))
+    let collada = Document::parse(&xml)?;
+    instance::build(&collada, path.and_then(Path::parent))
 }
 
 // Inspired by gltf-json's `Get` trait.
@@ -315,6 +315,9 @@ impl<'a> Document<'a> {
                 }
                 "library_materials" => {
                     parse_library_materials(&mut cx, node)?;
+                }
+                "library_nodes" => {
+                    parse_library_nodes(&mut cx, node)?;
                 }
                 "library_visual_scenes" => {
                     parse_library_visual_scenes(&mut cx, node)?;
