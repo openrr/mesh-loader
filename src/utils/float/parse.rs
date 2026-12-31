@@ -102,7 +102,7 @@ fn parse_scientific(s: &mut &[u8]) -> Option<i64> {
 /// significant digits and the decimal exponent.
 #[inline(always)]
 pub(crate) fn parse_partial_number(mut s: &[u8], full_start: &[u8]) -> Option<(Number, usize)> {
-    debug_assert!(!s.is_empty());
+    debug_assert_ne!(s, []);
 
     // parse initial digits before dot
     let mut mantissa = 0_u64;

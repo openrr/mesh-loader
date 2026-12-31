@@ -529,8 +529,8 @@ fn load_assimp(
 
 #[track_caller]
 fn clone(src_dir: &Path, repository: &str, sparse_checkout: &[&str]) {
-    assert!(!repository.is_empty());
-    assert!(!sparse_checkout.is_empty());
+    assert_ne!(repository, "");
+    assert_ne!(sparse_checkout, []);
     let name = repository.strip_suffix(".git").unwrap_or(repository);
     assert!(!name.contains("://"), "{}", name);
     let repository = if repository.contains("://") {
