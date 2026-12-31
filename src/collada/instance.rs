@@ -24,36 +24,32 @@ struct Instance<'a, 'b> {
 pub(super) fn build(doc: &Document<'_>, dir: Option<&Path>) -> io::Result<common::Scene> {
     let mut meshes = Vec::with_capacity(doc.library_geometries.geometries.len());
     let mut materials = Vec::with_capacity(doc.library_geometries.geometries.len());
-    let mut instance_geometry_map = HashMap::new();
     let mut instance_material_map = HashMap::new();
 
     let library = &doc.library_visual_scenes;
-    let is_active = |scene: usize| match &doc.scene.instance_visual_scene {
-        Some(active) => library.nodes[scene].id == Some(active.url.as_str()),
-        None => false,
-    };
-    let mut scenes = library.scenes.clone();
-    scenes.sort_by_key(|&scene| !is_active(scene));
+    let active_scene = doc.scene.instance_visual_scene.as_ref().and_then(|active| {
+        let id = Some(active.url.as_str());
+        (library.scenes.iter().copied()).find(|&scene| library.nodes[scene].id == id)
+    });
     // Reversed to prefer the first one if ids are duplicated.
     let node_ids: HashMap<_, _> = (library.nodes.iter().enumerate().rev())
         .filter_map(|(index, node)| Some((node.id?, index)))
         .collect();
     // Each element is visited at most once unless `<instance_node>` is used.
-    let mut remaining =
+    let max_elements =
         library.nodes.iter().map(num_elements).sum::<usize>() + MAX_INSTANCED_ELEMENTS;
-    for scene in scenes {
-        let transform = if is_active(scene) {
-            Matrix4x4::uniform_scale(doc.asset.unit)
+    // Scenes are alternatives to each other, so only use one of them.
+    let mut instance_geometry_map =
+        if let Some(scene) = active_scene.or_else(|| library.scenes.first().copied()) {
+            let transform = if active_scene.is_some() {
+                Matrix4x4::uniform_scale(doc.asset.unit)
+            } else {
+                Matrix4x4::default()
+            };
+            find_instances(&library.nodes, &node_ids, scene, transform, max_elements)?
         } else {
-            Matrix4x4::default()
+            HashMap::new()
         };
-        for (url, instances) in
-            find_instances(&library.nodes, &node_ids, scene, transform, &mut remaining)?
-        {
-            // Scenes are alternatives to each other, so do not mix their instances.
-            instance_geometry_map.entry(url).or_insert(instances);
-        }
-    }
 
     // Only used for geometries that the scene does not use.
     for node in &library.nodes {
@@ -118,13 +114,13 @@ fn find_instances<'a, 'b>(
     node_ids: &HashMap<&'a str, usize>,
     scene: usize,
     transform: Matrix4x4,
-    remaining: &mut usize,
+    mut remaining: usize,
 ) -> io::Result<HashMap<&'a str, Vec<Instance<'a, 'b>>>> {
     let mut instances: HashMap<_, Vec<_>> = HashMap::new();
     let mut stack = vec![(scene, transform)];
     while let Some((index, mut transform)) = stack.pop() {
         let node = &nodes[index];
-        *remaining = match remaining.checked_sub(num_elements(node)) {
+        remaining = match remaining.checked_sub(num_elements(node)) {
             Some(remaining) => remaining,
             None => bail!("too many or recursive <instance_node> elements"),
         };

@@ -555,6 +555,21 @@ fn recursive_instance_node() {
 }
 
 #[test]
+fn recursive_instance_node_in_inactive_scene() {
+    let other = r##"<library_visual_scenes><visual_scene id="other">
+        <node id="n"><instance_node url="#n"/></node>
+        </visual_scene></library_visual_scenes>"##;
+    let doc = triangle("1", other, &format!("<node>{TRI}</node>"));
+    assert_eq!(from_str(&doc).unwrap().meshes.len(), 1);
+    // The first scene is used if there is no active one.
+    let doc = doc
+        .replace("<scene>", "<extra>")
+        .replace("</scene>", "</extra>");
+    let e = from_str(&doc).unwrap_err();
+    assert!(e.to_string().contains("too many"), "{e}");
+}
+
+#[test]
 fn exponential_instance_node() {
     use std::fmt::Write as _;
 
